@@ -611,6 +611,17 @@ export class WorkerRegistry {
             return;
         }
 
+        // A terminal status is final. Several messages can share one execution
+        // (a ResumeCommand reattaches to the execution it answers), and they can
+        // finish in either order: the one that is still running when the other
+        // has already ended the execution must not reopen it. Reopening is the
+        // runner's job when it picks a message up (updateExecutionStatus), not
+        // a finishing message's.
+        const previous = String(current.status || '');
+        if (isTerminalState(previous) && !isTerminalState(status)) {
+            return;
+        }
+
         const now = Date.now();
         current.status = status;
         // Only a terminal status ends an execution. A suspended caller is

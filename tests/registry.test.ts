@@ -316,6 +316,29 @@ describe('WorkerRegistry', () => {
         expect(exec!.updated_at).toBeDefined();
     });
 
+    test('markExecutionFinished does not reopen a terminal execution', async () => {
+        await registry.saveExecution({
+            execution_id: 'exec-shared',
+            message_id: 'msg-shared',
+            session_id: 'sess-shared',
+            worker_id: 'worker-1',
+            status: 'RUNNING',
+        });
+
+        // The ask finishes first; a resume sharing its execution returns later.
+        await registry.markExecutionFinished('exec-shared', 'sess-shared', 'COMPLETED');
+        await registry.markExecutionFinished('exec-shared', 'sess-shared', 'RUNNING');
+        await registry.markExecutionFinished('exec-shared', 'sess-shared', 'WAITING_USER');
+
+        const exec = await registry.getExecution('exec-shared', 'sess-shared');
+        expect(exec!.status).toBe('COMPLETED');
+        expect(exec!.timeline.map((entry: any) => entry.status)).toEqual(['RUNNING', 'COMPLETED']);
+
+        // A terminal status may still replace another (for example a late CANCELLED).
+        await registry.markExecutionFinished('exec-shared', 'sess-shared', 'CANCELLED');
+        expect((await registry.getExecution('exec-shared', 'sess-shared'))!.status).toBe('CANCELLED');
+    });
+
     test('markExecutionFinished is noop when not found', async () => {
         await expect(registry.markExecutionFinished('nonexistent', 'sess-1', 'COMPLETED')).resolves.not.toThrow();
     });
