@@ -269,6 +269,66 @@ describe('GatewayWorker', () => {
         expect(states.some((s: string) => s.includes(AgentState.RESUMED))).toBe(true);
     });
 
+    describe('resumedStateAfterHandler', () => {
+        class CheckingWorker extends AnonymousWorker {
+            protected override readonly resumedStateAfterHandler = true;
+        }
+
+        function emittedStates(redis: MockRedis, sessionId: string): string[] {
+            return redis.calls
+                .filter((c) => c.name.includes(sessionId))
+                .map((c) => JSON.parse(c.payload).data?.choices?.[0]?.delta?.content)
+                .filter(Boolean);
+        }
+
+        function resume(sessionId: string): ResumeCommand {
+            return new ResumeCommand(
+                new MessageHeader('msg-r', sessionId, 'trace-r', { targetAgentType: 'test-agent' }),
+                'answer',
+                'SUCCESS',
+                null,
+            );
+        }
+
+        test('emits RESUMED only after the handler accepted the reply', async () => {
+            const redis = new MockRedis();
+            let statesSeenByHandler: string[] = [];
+            const worker = new CheckingWorker({
+                workerId: 'test-worker',
+                agentTypes: ['test-agent'],
+                redisClient: redis as any,
+                pluginRegistry: new PluginRegistry(),
+                onTask: async () => {
+                    statesSeenByHandler = emittedStates(redis, 'sess-after');
+                    return 'accepted';
+                },
+            });
+
+            await worker.handleMessage(resume('sess-after'));
+
+            expect(statesSeenByHandler.some((s) => s.includes(AgentState.RESUMED))).toBe(false);
+            expect(emittedStates(redis, 'sess-after').some((s) => s.includes(AgentState.RESUMED))).toBe(true);
+        });
+
+        test('does not emit RESUMED for a reply the handler rejected', async () => {
+            const redis = new MockRedis();
+            const worker = new CheckingWorker({
+                workerId: 'test-worker',
+                agentTypes: ['test-agent'],
+                redisClient: redis as any,
+                pluginRegistry: new PluginRegistry(),
+                onTask: async () => {
+                    throw new Error('no matching interaction');
+                },
+            });
+
+            const result = await worker.handleMessage(resume('sess-rejected'));
+
+            expect(result.status).toBe(AgentState.FAILED);
+            expect(emittedStates(redis, 'sess-rejected').some((s) => s.includes(AgentState.RESUMED))).toBe(false);
+        });
+    });
+
     test('cancel callback enqueues CANCELLED status to source agent', async () => {
         const redis = new MockRedis();
         const worker = createWorker(async () => {

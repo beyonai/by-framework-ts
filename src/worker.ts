@@ -71,6 +71,14 @@ export abstract class GatewayWorker {
     protected readonly workspaceManager?: WorkspaceManager;
     protected readonly sandbox?: HookSandbox;
     public readonly storage?: FileStorage;
+    /**
+     * When true, the RESUMED state for a ResumeCommand is emitted only after
+     * processCommand returned, instead of before it runs. A worker whose resume
+     * handler decides whether the reply matches anything waiting (for example
+     * a user's answer to a question that may already have been answered) sets
+     * this, so a reply it rejects is never announced as resumed.
+     */
+    protected readonly resumedStateAfterHandler: boolean = false;
     private _heartbeat: WorkerHeartbeat | null = null;
 
     public constructor(
@@ -306,7 +314,9 @@ export abstract class GatewayWorker {
                         console.log(`[${this.workerId}] TaskGroup ${command.header.taskGroupId} ALL COMPLETED (${totalStr})!`);
                     }
                 }
-                await context.emitState({ state: AgentState.RESUMED });
+                if (!this.resumedStateAfterHandler) {
+                    await context.emitState({ state: AgentState.RESUMED });
+                }
             }
 
             // inboundCommand, not command: the handler reads what this
@@ -316,6 +326,9 @@ export abstract class GatewayWorker {
             // raw command, matching Python, where the join reads `header` off
             // `raw_command` rather than the restored one.
             const result = await this.processCommand(inboundCommand, context);
+            if (isResume && this.resumedStateAfterHandler) {
+                await context.emitState({ state: AgentState.RESUMED });
+            }
             // Stand-ins for Task Group members that never reached a worker go
             // out only once the handler has returned normally, and never when it
             // threw. Sent from inside dispatchGroup instead, they would land on
